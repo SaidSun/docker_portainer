@@ -21,10 +21,11 @@ class BridgeTests(unittest.TestCase):
     def test_interpreted_temperature_and_smart_warning(self, run):
         run.return_value = Result(42, 8)  # health warning, not a read failure
         self.assertEqual(bridge.read_temperature("/dev/disk/by-id/disk"), 42)
+        self.assertEqual(run.call_args.args[0], ["/usr/sbin/smartctl", "-A", "-j", "/dev/disk/by-id/disk"])
 
     @patch.object(bridge.subprocess, "run")
     def test_rejects_failed_or_invalid_read(self, run):
-        for result in (Result(42, 2), Result(999), Result(True)):
+        for result in (Result(42, 2), Result(42, 4), Result(999), Result(True)):
             run.return_value = result
             with self.assertRaises(ValueError):
                 bridge.read_temperature("/dev/disk/by-id/disk")

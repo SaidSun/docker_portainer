@@ -20,7 +20,7 @@ MAX_DEVICES = 5
 def read_temperature(device):
     """Use smartctl's interpreted temperature; never guess raw SMART attributes."""
     result = subprocess.run(
-        ["/usr/sbin/smartctl", "-a", "-j", device],
+        ["/usr/sbin/smartctl", "-A", "-j", device],
         capture_output=True, text=True, timeout=SMART_TIMEOUT_SECONDS, check=False,
     )
     # Bits 0-2: command, open/identify, or SMART command failure. Higher bits
