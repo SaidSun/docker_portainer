@@ -1,253 +1,95 @@
 {
-  "annotations": {
-    "list": []
-  },
+  "uid": "docker-observability-lab",
+  "title": "ESP8266 · охлаждение HDD",
+  "schemaVersion": 41,
+  "version": 5,
   "editable": true,
-  "fiscalYearStartMonth": 0,
-  "graphTooltip": 1,
-  "id": null,
-  "links": [],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {"from": "now-6h", "to": "now"},
+  "tags": ["esp8266", "hdd", "fan", "victoriametrics"],
   "panels": [
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoria-metrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds",
-            "thresholds": {
-              "mode": "absolute",
-              "steps": [
-                {
-                  "color": "#3A3A45",
-                  "value": null
-                },
-                {
-                  "color": "#D500F9",
-                  "value": 1
-                }
-              ]
-            }
-          },
-          "decimals": 0,
-          "mappings": [
-            {
-              "options": {
-                "0": {
-                  "color": "#3A3A45",
-                  "index": 0,
-                  "text": "●"
-                },
-                "1": {
-                  "color": "#D500F9",
-                  "index": 1,
-                  "text": "●"
-                }
-              },
-              "type": "value"
-            }
-          ],
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value"
-      },
-      "targets": [
-        {
-          "expr": "up{job=\"esp8266\"}",
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "title": "ESP8266",
-      "type": "stat"
+      "id": 1, "type": "stat", "title": "ESP8266",
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "up{job=\"esp8266\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "Нет данных", "mappings": [{"type": "value", "options": {"0": {"text": "Недоступен", "color": "red"}, "1": {"text": "Доступен", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "options": {"colorMode": "value", "graphMode": "none", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoria-metrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "fixedColor": "#D500F9",
-            "mode": "fixed"
-          },
-          "custom": {
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisLabel": "",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "drawStyle": "line",
-            "fillOpacity": 18,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 3,
-            "pointSize": 5,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": true,
-            "stacking": {
-              "group": "A",
-              "mode": "none"
-            }
-          },
-          "decimals": 1,
-          "mappings": [],
-          "unit": "celsius"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 14,
-        "w": 10,
-        "x": 3,
-        "y": 0
-      },
-      "id": 2,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "min",
-            "max"
-          ],
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "esp8266_temperature_celsius",
-          "legendFormat": "Температура",
-          "refId": "A"
-        }
-      ],
-      "title": "Температура",
-      "type": "timeseries"
+      "id": 4, "type": "stat", "title": "Самый горячий HDD",
+      "gridPos": {"h": 4, "w": 5, "x": 4, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_hdd_control_temperature_celsius", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "celsius", "decimals": 1, "noValue": "Нет данных", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "#b45cff", "value": null}, {"color": "orange", "value": 45}, {"color": "red", "value": 50}]}}},
+      "options": {"colorMode": "value", "graphMode": "none", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoria-metrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "fixedColor": "#AA00FF",
-            "mode": "fixed"
-          },
-          "custom": {
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisLabel": "",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "drawStyle": "line",
-            "fillOpacity": 18,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 3,
-            "pointSize": 5,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": true,
-            "stacking": {
-              "group": "A",
-              "mode": "none"
-            }
-          },
-          "decimals": 1,
-          "max": 100,
-          "min": 0,
-          "mappings": [],
-          "unit": "percent"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 14,
-        "w": 11,
-        "x": 13,
-        "y": 0
-      },
-      "id": 3,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "min",
-            "max"
-          ],
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "esp8266_humidity_ratio * 100",
-          "legendFormat": "Влажность",
-          "refId": "A"
-        }
-      ],
-      "title": "Влажность",
-      "type": "timeseries"
+      "id": 5, "type": "stat", "title": "Обороты вентилятора",
+      "description": "Реальное измерение по тахометру; при отсутствии импульсов значение не публикуется.",
+      "gridPos": {"h": 4, "w": 5, "x": 9, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_fan_speed_rpm", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "rotrpm", "decimals": 0, "noValue": "Нет сигнала", "color": {"fixedColor": "#d500f9", "mode": "fixed"}}},
+      "options": {"colorMode": "value", "graphMode": "none", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
+    },
+    {
+      "id": 6, "type": "gauge", "title": "Команда PWM",
+      "gridPos": {"h": 4, "w": 5, "x": 14, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_fan_pwm_ratio * 100", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "decimals": 0, "noValue": "Нет данных", "color": {"fixedColor": "#d500f9", "mode": "fixed"}}},
+      "options": {"showThresholdLabels": false, "showThresholdMarkers": false, "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
+    },
+    {
+      "id": 7, "type": "stat", "title": "Защита охлаждения",
+      "gridPos": {"h": 4, "w": 5, "x": 19, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_fan_failsafe_active", "instant": true}],
+      "fieldConfig": {"defaults": {"noValue": "Нет данных", "color": {"mode": "thresholds"}, "mappings": [{"type": "value", "options": {"0": {"text": "Норма", "color": "green"}, "1": {"text": "Авария · 100%", "color": "red"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}}},
+      "options": {"colorMode": "value", "graphMode": "none", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Температура дисков",
+      "description": "SMART показывает все доступные exporter диски; управление использует только выбранные для bridge HDD.",
+      "gridPos": {"h": 10, "w": 12, "x": 0, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "smartctl_device_temperature{job=\"smartctl-exporter\",temperature_type=\"current\"}", "legendFormat": "{{device}}"}, {"refId": "B", "expr": "esp8266_hdd_control_temperature_celsius", "legendFormat": "Управляющая · выбранные HDD"}],
+      "fieldConfig": {"defaults": {"unit": "celsius", "decimals": 1, "noValue": "Нет данных", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "gradientMode": "opacity", "showPoints": "never", "spanNulls": false}}},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Воздух · температура и влажность",
+      "gridPos": {"h": 10, "w": 12, "x": 12, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_temperature_celsius", "legendFormat": "Температура"}, {"refId": "B", "expr": "esp8266_humidity_ratio * 100", "legendFormat": "Влажность"}],
+      "fieldConfig": {"defaults": {"unit": "celsius", "decimals": 1, "noValue": "Нет данных", "color": {"fixedColor": "#d500f9", "mode": "fixed"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "gradientMode": "opacity", "showPoints": "never", "spanNulls": false}}, "overrides": [{"matcher": {"id": "byName", "options": "Влажность"}, "properties": [{"id": "unit", "value": "percent"}, {"id": "color", "value": {"fixedColor": "#61b3ff", "mode": "fixed"}}, {"id": "custom.axisPlacement", "value": "right"}]}]},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Управление вентилятором · PWM",
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 14},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_fan_pwm_ratio * 100", "legendFormat": "Команда"}, {"refId": "B", "expr": "esp8266_fan_hdd_demand_ratio * 100", "legendFormat": "Требование HDD"}, {"refId": "C", "expr": "esp8266_fan_air_demand_ratio * 100", "legendFormat": "Требование воздуха"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "Нет данных", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}}},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Обороты вентилятора",
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 14},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_fan_speed_rpm", "legendFormat": "RPM · тахометр"}],
+      "fieldConfig": {"defaults": {"unit": "rotrpm", "min": 0, "noValue": "Нет сигнала", "color": {"fixedColor": "#d500f9", "mode": "fixed"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "gradientMode": "opacity", "showPoints": "never", "spanNulls": false}}},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 10, "type": "stat", "title": "Датчики и быстрый нагрев",
+      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 23},
+      "datasource": {"type": "prometheus", "uid": "victoria-metrics"},
+      "targets": [{"refId": "A", "expr": "esp8266_sensor_read_success", "legendFormat": "Датчик DHT"}, {"refId": "B", "expr": "esp8266_hdd_temperature_data_valid", "legendFormat": "Данные HDD"}, {"refId": "C", "expr": "esp8266_fan_tach_available", "legendFormat": "Тахометр"}, {"refId": "D", "expr": "esp8266_fan_tach_fault", "legendFormat": "Ошибка вентилятора"}, {"refId": "E", "expr": "esp8266_fan_fast_heating", "legendFormat": "Быстрый нагрев"}],
+      "fieldConfig": {"defaults": {"noValue": "Нет данных", "decimals": 0, "color": {"fixedColor": "#ba68fc", "mode": "fixed"}}},
+      "options": {"colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "values": false}}
     }
-  ],
-  "refresh": "5s",
-  "schemaVersion": 41,
-  "tags": [
-    "esp8266",
-    "temperature",
-    "humidity",
-    "victoriametrics"
-  ],
-  "templating": {
-    "list": []
-  },
-  "time": {
-    "from": "now-6h",
-    "to": "now"
-  },
-  "timezone": "browser",
-  "title": "ESP8266: температура и влажность",
-  "uid": "docker-observability-lab",
-  "version": 4
+  ]
 }

@@ -1,0 +1,14 @@
+# Linux only: SMART requires direct access to real host disks.
+services:
+  smartctl-exporter:
+    image: prometheuscommunity/smartctl-exporter:v0.14.0
+    restart: unless-stopped
+    privileged: true
+    user: root
+    command:
+      - --smartctl.interval=20s
+      - --smartctl.powermode-check=never
+    ports:
+      - "127.0.0.1:9633:9633"
+    networks:
+      - observability

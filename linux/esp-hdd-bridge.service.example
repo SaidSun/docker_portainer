@@ -1,0 +1,20 @@
+[Unit]
+Description=Send selected HDD SMART temperatures to ESP8266
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/esp-hdd-bridge.env
+# Replace /ABSOLUTE/PATH with your actual cloned repository path.
+ExecStart=/usr/bin/python3 /ABSOLUTE/PATH/docker_portainer/linux/hdd_bridge.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,7 @@
 # Local secrets and machine-specific settings
 esp8266_exporter/config.h
 stack/.env
+linux/hdd-bridge.env
 
 # Generated files and temporary build data
 _build/

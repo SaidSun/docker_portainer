@@ -2,180 +2,215 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <DHT.h>
-
+#include <math.h>
+#include <stdlib.h>
 #include "config.h"
+#include "cooling_controller.h"
 
-#ifndef WIFI_SSID
-#error "Define WIFI_SSID in config.h"
+#if !defined(WIFI_SSID) || !defined(WIFI_PASSWORD) || !defined(DHT_PIN) || !defined(DHT_SENSOR_TYPE)
+#error "Configure Wi-Fi and DHT in config.h; see config.example.h"
 #endif
-
-#ifndef WIFI_PASSWORD
-#error "Define WIFI_PASSWORD in config.h"
+#ifndef HDD_CONTROL_TOKEN
+#error "Set a unique HDD_CONTROL_TOKEN in config.h and linux/hdd-bridge.env"
 #endif
-
-#ifndef DHT_PIN
-#error "Define DHT_PIN in config.h"
+static_assert(sizeof(HDD_CONTROL_TOKEN) >= 17, "HDD_CONTROL_TOKEN must contain at least 16 characters");
+#ifndef FAN_PWM_PIN
+#define FAN_PWM_PIN D5
 #endif
-
-#ifndef DHT_SENSOR_TYPE
-#error "Define DHT_SENSOR_TYPE in config.h as DHT11 or DHT22"
+#ifndef FAN_TACH_PIN
+#define FAN_TACH_PIN D6
 #endif
+#ifndef FAN_TACH_PULSES_PER_REV
+#define FAN_TACH_PULSES_PER_REV 2
+#endif
+static_assert(FAN_TACH_PULSES_PER_REV > 0, "FAN_TACH_PULSES_PER_REV must be positive");
 
 namespace {
-
-constexpr uint16_t HTTP_PORT = 80;
-constexpr unsigned long SENSOR_READ_INTERVAL_MS = 2500;
-constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 30000;
-
-ESP8266WebServer server(HTTP_PORT);
+constexpr uint32_t SENSOR_INTERVAL_MS = 2500;
+constexpr uint32_t WIFI_RETRY_MS = 30000;
+constexpr uint32_t TACH_SAMPLE_MS = 5000;
+constexpr char CONTENT_TYPE[] = "text/plain; version=0.0.4";
+ESP8266WebServer server(80);
 DHT dht(DHT_PIN, DHT_SENSOR_TYPE);
+cooling::Controller controller;
+volatile uint32_t tachPulses = 0;
+uint32_t lastSensorAt = 0, lastWifiRetryAt = 0, lastHddAt = 0;
+uint32_t lastTachSampleAt = 0, lastTachPulseAt = 0;
+bool sensorValid = false, hddReceived = false, tachAvailable = false;
+bool tachFault = false, announcedWifi = false;
+float airCelsius = NAN, humidityRatio = NAN, hddCelsius = NAN, rpm = NAN;
+int appliedDuty = -1;
 
-float temperatureCelsius = NAN;
-float humidityRatio = NAN;
-bool sensorReadSuccessful = false;
-unsigned long lastSensorReadAt = 0;
-unsigned long lastWiFiRetryAt = 0;
+void IRAM_ATTR onTachPulse() { ++tachPulses; }
 
-const char METRICS_CONTENT_TYPE[] = "text/plain; version=0.0.4";
+bool validHdd() {
+  return hddReceived && millis() - lastHddAt <= cooling::HDD_TIMEOUT_MS;
+}
 
-void connectToWiFi() {
+void startWifi() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
   Serial.print(F("Connecting to Wi-Fi: "));
   Serial.println(WIFI_SSID);
+}
 
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print('.');
-
-    if (millis() - lastWiFiRetryAt >= WIFI_RETRY_INTERVAL_MS) {
-      Serial.println();
-      Serial.println(F("Wi-Fi connection timeout; retrying..."));
-      WiFi.disconnect();
-      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-      lastWiFiRetryAt = millis();
+void updateWifi(uint32_t now) {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!announcedWifi) {
+      Serial.println(F("WiFi connected"));
+      Serial.print(F("IP address: ")); Serial.println(WiFi.localIP());
+      Serial.print(F("Metrics endpoint: http://")); Serial.print(WiFi.localIP());
+      Serial.println(F("/metrics"));
+      announcedWifi = true;
+    }
+  } else {
+    if (announcedWifi) Serial.println(F("Wi-Fi connection lost; fan failsafe active"));
+    announcedWifi = false;
+    if (now - lastWifiRetryAt >= WIFI_RETRY_MS) {
+      Serial.println(F("Wi-Fi reconnecting..."));
+      WiFi.reconnect();
+      lastWifiRetryAt = now;
     }
   }
-
-  Serial.println();
-  Serial.println(F("WiFi connected"));
-  Serial.print(F("IP address: "));
-  Serial.println(WiFi.localIP());
 }
 
-void updateSensorReading() {
-  const float humidityPercent = dht.readHumidity();
+void updateDht(uint32_t now) {
+  if (lastSensorAt && now - lastSensorAt < SENSOR_INTERVAL_MS) return;
+  lastSensorAt = now;
+  const float humidity = dht.readHumidity();
   const float temperature = dht.readTemperature();
-
-  if (isnan(humidityPercent) || isnan(temperature) ||
-      humidityPercent < 0.0f || humidityPercent > 100.0f) {
-    sensorReadSuccessful = false;
-    Serial.println(F("DHT read failed; no sensor values exported"));
+  sensorValid = isfinite(humidity) && isfinite(temperature) && humidity >= 0 &&
+                humidity <= 100 && temperature >= -20 && temperature <= 80;
+  if (!sensorValid) {
+    Serial.println(F("DHT read failed; fan failsafe active"));
     return;
   }
-
-  temperatureCelsius = temperature;
-  humidityRatio = humidityPercent / 100.0f;
-  sensorReadSuccessful = true;
-
-  Serial.print(F("Sensor: "));
-  Serial.print(temperatureCelsius, 2);
-  Serial.print(F(" C, "));
-  Serial.print(humidityPercent, 2);
-  Serial.println(F(" % RH"));
+  airCelsius = temperature;
+  humidityRatio = humidity / 100.0f;
+  Serial.printf("Sensor: %.2f C, %.2f %% RH\n", temperature, humidity);
 }
 
-void updateSensorIfDue() {
-  if (lastSensorReadAt == 0 ||
-      millis() - lastSensorReadAt >= SENSOR_READ_INTERVAL_MS) {
-    lastSensorReadAt = millis();
-    updateSensorReading();
+void updateTach(uint32_t now) {
+  if (now - lastTachSampleAt < TACH_SAMPLE_MS) return;
+  const uint32_t elapsed = now - lastTachSampleAt;
+  noInterrupts();
+  const uint32_t pulses = tachPulses;
+  tachPulses = 0;
+  interrupts();
+  lastTachSampleAt = now;
+  if (pulses) {
+    lastTachPulseAt = now;
+    rpm = (float)pulses * 60000.0f / (elapsed * FAN_TACH_PULSES_PER_REV);
+    tachAvailable = true;
+  } else {
+    tachAvailable = false;
+    rpm = NAN;
   }
+  tachFault = now - lastTachPulseAt >= cooling::TACH_TIMEOUT_MS;
 }
 
-String failureMetrics() {
-  String metrics;
-  metrics.reserve(256);
-  metrics += F("# HELP esp8266_sensor_read_success Whether the latest sensor read succeeded.\n");
-  metrics += F("# TYPE esp8266_sensor_read_success gauge\n");
-  metrics += F("esp8266_sensor_read_success 0\n");
-  return metrics;
+void applyFan() {
+  // External transistor inverts GPIO: LOW releases PWM and requests 100%.
+  // Gate/base pull-down is mandatory to release PWM during ESP reset.
+  const int duty = constrain((int)roundf(controller.duty), 0, 100);
+  if (duty == appliedDuty) return;
+  const int inverted = (100 - duty) * 255 / 100;
+  analogWrite(FAN_PWM_PIN, inverted);
+  appliedDuty = duty;
 }
 
-String successfulMetrics() {
-  String metrics;
-  metrics.reserve(512);
-
-  metrics += F("# HELP esp8266_temperature_celsius Air temperature measured by the sensor.\n");
-  metrics += F("# TYPE esp8266_temperature_celsius gauge\n");
-  metrics += F("esp8266_temperature_celsius ");
-  metrics += String(temperatureCelsius, 2);
-  metrics += '\n';
-
-  metrics += F("# HELP esp8266_humidity_ratio Relative humidity as a ratio from 0 to 1.\n");
-  metrics += F("# TYPE esp8266_humidity_ratio gauge\n");
-  metrics += F("esp8266_humidity_ratio ");
-  metrics += String(humidityRatio, 4);
-  metrics += '\n';
-
-  metrics += F("# HELP esp8266_sensor_read_success Whether the latest sensor read succeeded.\n");
-  metrics += F("# TYPE esp8266_sensor_read_success gauge\n");
-  metrics += F("esp8266_sensor_read_success 1\n");
-
-  return metrics;
+void appendGauge(String& out, const char* name, const char* help, float value, bool available = true) {
+  out += F("# HELP "); out += name; out += ' '; out += help; out += '\n';
+  out += F("# TYPE "); out += name; out += F(" gauge\n");
+  if (available && isfinite(value)) { out += name; out += ' '; out += String(value, 3); out += '\n'; }
 }
 
-void handleMetrics() {
-  updateSensorIfDue();
+void metrics() {
+  String out; out.reserve(2300);
+  appendGauge(out, "esp8266_temperature_celsius", "Air temperature in Celsius.", airCelsius, sensorValid);
+  appendGauge(out, "esp8266_humidity_ratio", "Relative humidity ratio.", humidityRatio, sensorValid);
+  appendGauge(out, "esp8266_sensor_read_success", "Latest DHT read succeeded.", sensorValid ? 1 : 0);
+  appendGauge(out, "esp8266_hdd_control_temperature_celsius", "Hottest selected HDD temperature.", hddCelsius, validHdd());
+  appendGauge(out, "esp8266_hdd_temperature_data_valid", "Fresh complete HDD temperatures received.", validHdd() ? 1 : 0);
+  appendGauge(out, "esp8266_hdd_temperature_rise_celsius", "Hottest HDD temperature rise over approximately five minutes.", controller.riseCelsius);
+  appendGauge(out, "esp8266_fan_pwm_ratio", "Commanded fan PWM duty ratio.", controller.duty / 100.0f);
+  appendGauge(out, "esp8266_fan_hdd_demand_ratio", "Fan demand based on HDD temperature.", controller.hddDemand / 100.0f);
+  appendGauge(out, "esp8266_fan_air_demand_ratio", "Fan demand based on air temperature.", controller.airDemand / 100.0f);
+  appendGauge(out, "esp8266_fan_fast_heating", "Fast HDD heating boost is active.", controller.boost ? 1 : 0);
+  appendGauge(out, "esp8266_fan_speed_rpm", "Measured fan speed in RPM.", rpm, tachAvailable);
+  appendGauge(out, "esp8266_fan_tach_available", "Tachometer pulses detected in the last sampling window.", tachAvailable ? 1 : 0);
+  appendGauge(out, "esp8266_fan_tach_fault", "Fan tachometer timeout detected.", tachFault ? 1 : 0);
+  appendGauge(out, "esp8266_fan_failsafe_active", "Fan failsafe is active.", controller.failsafe ? 1 : 0);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, CONTENT_TYPE, out);
+}
 
-  server.sendHeader("Cache-Control", "no-cache");
-
-  if (!sensorReadSuccessful) {
-    server.send(503, METRICS_CONTENT_TYPE, failureMetrics());
-    return;
+void hddUpdate() {
+  if (String(HDD_CONTROL_TOKEN) == "CHANGE_ME_TO_A_RANDOM_SECRET" ||
+      !server.hasHeader("X-Control-Token") || server.header("X-Control-Token") != HDD_CONTROL_TOKEN) {
+    server.send(403, "text/plain", "Forbidden\n"); return;
   }
-
-  server.send(200, METRICS_CONTENT_TYPE, successfulMetrics());
+  if (!server.hasArg("valid")) { server.send(400, "text/plain", "Missing valid\n"); return; }
+  if (server.arg("valid") == "0") {
+    hddReceived = false;
+    controller.invalidateHdd();
+    controller.update(millis(), hddCelsius, airCelsius, false, sensorValid, WiFi.status() == WL_CONNECTED, tachFault);
+    applyFan();
+    server.send(200, "text/plain", "HDD data invalidated\n"); return;
+  }
+  if (server.arg("valid") != "1" || !server.hasArg("temperature_celsius")) {
+    server.send(400, "text/plain", "Invalid payload\n"); return;
+  }
+  const String input = server.arg("temperature_celsius");
+  char* end = nullptr;
+  const float value = strtof(input.c_str(), &end);
+  if (end == input.c_str() || *end != '\0' || !isfinite(value) || value < 0 || value > 85) {
+    server.send(400, "text/plain", "Invalid temperature\n"); return;
+  }
+  hddCelsius = value;
+  lastHddAt = millis();
+  hddReceived = true;
+  controller.recordHdd(value, lastHddAt);
+  controller.update(lastHddAt, hddCelsius, airCelsius, true, sensorValid, WiFi.status() == WL_CONNECTED, tachFault);
+  applyFan();
+  server.send(200, "text/plain", "OK\n");
 }
-
-void handleNotFound() {
-  server.send(404, "text/plain; charset=utf-8", "Not found\n");
-}
-
 }  // namespace
 
 void setup() {
+  // Release the fan PWM input before initializing Wi-Fi and DHT.
+  pinMode(FAN_PWM_PIN, OUTPUT);
+  digitalWrite(FAN_PWM_PIN, LOW);
+  analogWriteRange(255);
+  analogWriteFreq(25000);
+  pinMode(FAN_TACH_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(FAN_TACH_PIN), onTachPulse, FALLING);
   Serial.begin(115200);
-  delay(100);
   Serial.println();
-  Serial.println(F("ESP8266 temperature and humidity Prometheus exporter"));
-
+  Serial.println(F("ESP8266 HDD cooling controller and Prometheus exporter"));
+  if (String(HDD_CONTROL_TOKEN) == "CHANGE_ME_TO_A_RANDOM_SECRET") {
+    Serial.println(F("ERROR: replace placeholder HDD_CONTROL_TOKEN; fan will remain in failsafe"));
+  }
   dht.begin();
-  connectToWiFi();
-
-  server.on("/", HTTP_GET, handleMetrics);
-  server.on("/metrics", HTTP_GET, handleMetrics);
-  server.onNotFound(handleNotFound);
+  startWifi();
+  server.collectHeaders("X-Control-Token");
+  server.on("/", HTTP_GET, metrics);
+  server.on("/metrics", HTTP_GET, metrics);
+  server.on("/control/hdd", HTTP_POST, hddUpdate);
+  server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
   server.begin();
-
   Serial.println(F("HTTP server started"));
-  Serial.print(F("Metrics endpoint: http://"));
-  Serial.print(WiFi.localIP());
-  Serial.println(F("/metrics"));
 }
 
 void loop() {
+  const uint32_t now = millis();
+  updateWifi(now);
+  updateDht(now);
+  updateTach(now);
+  controller.update(now, hddCelsius, airCelsius, validHdd(), sensorValid,
+                    WiFi.status() == WL_CONNECTED, tachFault);
+  applyFan();
   server.handleClient();
-  updateSensorIfDue();
-
-  if (WiFi.status() != WL_CONNECTED &&
-      millis() - lastWiFiRetryAt >= WIFI_RETRY_INTERVAL_MS) {
-    Serial.println(F("Wi-Fi connection lost; reconnecting..."));
-    WiFi.reconnect();
-    lastWiFiRetryAt = millis();
-  }
-
   yield();
 }
