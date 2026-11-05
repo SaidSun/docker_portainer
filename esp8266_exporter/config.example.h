@@ -14,7 +14,11 @@
 // Generate a long random token and use the same value in linux/hdd-bridge.env.
 #define HDD_CONTROL_TOKEN "CHANGE_ME_TO_A_RANDOM_SECRET"
 
-// D5 drives an NPN/N-MOSFET open-collector PWM interface; D6 reads tachometer.
+// 0 = external NPN/N-MOSFET interface (default); 1 = direct open-drain GPIO.
+// Direct connection is only safe after checking the fan PWM voltage and power states.
+#define FAN_PWM_DIRECT 0
+
+// D5 controls the fan PWM interface; D6 reads the tachometer.
 #define FAN_PWM_PIN D5
 #define FAN_TACH_PIN D6
 #define FAN_TACH_PULSES_PER_REV 2

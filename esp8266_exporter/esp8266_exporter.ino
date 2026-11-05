@@ -17,6 +17,12 @@ static_assert(sizeof(HDD_CONTROL_TOKEN) >= 17, "HDD_CONTROL_TOKEN must contain a
 #ifndef FAN_PWM_PIN
 #define FAN_PWM_PIN D5
 #endif
+#ifndef FAN_PWM_DIRECT
+#define FAN_PWM_DIRECT 0
+#endif
+#if FAN_PWM_DIRECT != 0 && FAN_PWM_DIRECT != 1
+#error "FAN_PWM_DIRECT must be 0 (transistor) or 1 (direct open drain)"
+#endif
 #ifndef FAN_TACH_PIN
 #define FAN_TACH_PIN D6
 #endif
@@ -111,12 +117,16 @@ void updateTach(uint32_t now) {
 }
 
 void applyFan() {
-  // External transistor inverts GPIO: LOW releases PWM and requests 100%.
-  // Gate/base pull-down is mandatory to release PWM during ESP reset.
   const int duty = constrain((int)roundf(controller.duty), 0, 100);
   if (duty == appliedDuty) return;
+#if FAN_PWM_DIRECT
+  // Open drain HIGH releases the line: no external transistor inversion.
+  analogWriteMode(FAN_PWM_PIN, duty * 255 / 100, true);
+#else
+  // External transistor inverts GPIO; pull its base/gate down during reset.
   const int inverted = (100 - duty) * 255 / 100;
   analogWrite(FAN_PWM_PIN, inverted);
+#endif
   appliedDuty = duty;
 }
 
@@ -180,8 +190,14 @@ void hddUpdate() {
 
 void setup() {
   // Release the fan PWM input before initializing Wi-Fi and DHT.
+#if FAN_PWM_DIRECT
+  // Set the latch before enabling open drain so it never actively drives HIGH.
+  digitalWrite(FAN_PWM_PIN, HIGH);
+  pinMode(FAN_PWM_PIN, OUTPUT_OPEN_DRAIN);
+#else
   pinMode(FAN_PWM_PIN, OUTPUT);
   digitalWrite(FAN_PWM_PIN, LOW);
+#endif
   analogWriteRange(255);
   analogWriteFreq(25000);
   pinMode(FAN_TACH_PIN, INPUT_PULLUP);
@@ -189,6 +205,11 @@ void setup() {
   Serial.begin(115200);
   Serial.println();
   Serial.println(F("ESP8266 HDD cooling controller and Prometheus exporter"));
+#if FAN_PWM_DIRECT
+  Serial.println(F("Fan PWM mode: direct open drain"));
+#else
+  Serial.println(F("Fan PWM mode: external transistor"));
+#endif
   if (String(HDD_CONTROL_TOKEN) == "CHANGE_ME_TO_A_RANDOM_SECRET") {
     Serial.println(F("ERROR: replace placeholder HDD_CONTROL_TOKEN; fan will remain in failsafe"));
   }
