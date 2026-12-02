@@ -1,16 +1,16 @@
 # ESP8266: мониторинг и управление охлаждением HDD
 
-NodeMCU читает DHT, принимает температуру выбранных HDD от Linux, управляет PWM-входом 4-pin вентилятора и отдаёт метрики на `/metrics`. Пошаговый запуск Linux: [linux/README.md](../linux/README.md).
+NodeMCU читает DHT, запрашивает температуру выбранных дисков из VictoriaMetrics, управляет PWM-входом 4-pin вентилятора и отдаёт метрики на `/metrics`. Пошаговый запуск Linux: [linux/README.md](../linux/README.md).
 
 ## Arduino IDE
 
 1. В настройках Arduino IDE добавьте `https://arduino.esp8266.com/stable/package_esp8266com_index.json` в Additional Board Manager URLs.
-2. Установите ESP8266 Arduino Core через Boards Manager и библиотеки **DHT sensor library** и **Adafruit Unified Sensor** через Library Manager.
-3. Скопируйте `config.example.h` в `config.h`. Укажите Wi-Fi 2,4 ГГц, тип `DHT11` или `DHT22` по маркировке, а также уникальный `HDD_CONTROL_TOKEN` (не менее 16 ASCII-символов, без пробелов). Такой же токен задаётся в `/etc/esp-hdd-bridge.env` на Linux.
+2. Установите ESP8266 Arduino Core через Boards Manager и библиотеки **DHT sensor library**, **Adafruit Unified Sensor** и **ArduinoJson 6.21.5** через Library Manager.
+3. Скопируйте `config.example.h` в `config.h`, если его ещё нет. Укажите Wi-Fi 2,4 ГГц, тип DHT и `VM_QUERY_HOST` — IP Linux-компьютера с VictoriaMetrics; `VM_QUERY_PORT` — 8429. Не перезаписывайте старый `config.h` с Wi-Fi настройками.
 4. Откройте `esp8266_exporter.ino`, выберите **NodeMCU 1.0 (ESP-12E Module)** и COM-порт, затем прошейте плату.
 5. В Serial Monitor выберите 115200 baud. Сообщения покажут подключение Wi-Fi, IP и адрес `/metrics`.
 
-`config.h` содержит секреты и не отслеживается Git. Контроллер использует HTTP без TLS: отправляйте токен только в доверенной локальной сети.
+`config.h` содержит пароль Wi-Fi и не отслеживается Git. ESP использует HTTP без TLS; доступ к query-прокси предоставляется только в доверенной локальной сети. Старая служба `esp-hdd-bridge` для новой прошивки не нужна.
 
 ## Подключение DHT
 

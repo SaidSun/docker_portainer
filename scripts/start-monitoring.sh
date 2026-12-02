@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 ESP_IP="${ESP8266_IP:-10.175.10.230}"
+VM_QUERY_BIND_ADDRESS="${VM_QUERY_BIND_ADDRESS:-127.0.0.1}"
 SKIP_ESP_CHECK=0
 OPEN_BROWSER=0
 WITH_HDD=0
@@ -13,6 +14,7 @@ Usage:
 
 Options:
   --esp-ip ADDRESS       ESP8266 IPv4 address (default: 10.175.10.230)
+  --vm-bind ADDRESS      Host LAN IPv4 for ESP's read-only VM query endpoint
   --skip-esp-check       Start Docker even when ESP cannot be reached
   --open-browser         Open Grafana after the stack becomes ready
   --with-hdd             Start the Linux smartctl exporter (privileged container)
@@ -30,6 +32,11 @@ while [[ $# -gt 0 ]]; do
         --skip-esp-check)
             SKIP_ESP_CHECK=1
             shift
+            ;;
+        --vm-bind)
+            [[ $# -ge 2 ]] || { echo "Missing value for --vm-bind" >&2; exit 2; }
+            VM_QUERY_BIND_ADDRESS="$2"
+            shift 2
             ;;
         --open-browser)
             OPEN_BROWSER=1
@@ -53,6 +60,10 @@ done
 
 if [[ ! "$ESP_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
     echo "ESP_IP must be an IPv4 address, for example 10.175.10.230" >&2
+    exit 2
+fi
+if [[ ! "$VM_QUERY_BIND_ADDRESS" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    echo "VM query bind address must be an IPv4 address" >&2
     exit 2
 fi
 
@@ -85,6 +96,7 @@ if (( ! SKIP_ESP_CHECK )); then
 fi
 
 export ESP8266_IP="$ESP_IP"
+export VM_QUERY_BIND_ADDRESS
 
 echo "Checking Docker network observability_net..."
 if ! docker network inspect observability_net >/dev/null 2>&1; then
@@ -95,7 +107,7 @@ echo "Starting VictoriaMetrics, Alloy and Grafana..."
 (
     cd "$COMPOSE_DIR"
     if (( WITH_HDD )); then
-        docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d
+        docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d --build
     else
         docker compose up -d
     fi
@@ -122,13 +134,13 @@ echo "Stack is ready."
 echo "Grafana:          http://localhost:3000"
 echo "VictoriaMetrics:  http://localhost:8428/vmui"
 echo "Alloy:            http://localhost:12345"
+echo "ESP VM query:     http://$VM_QUERY_BIND_ADDRESS:8429/api/v1/query"
 if (( WITH_HDD )); then
     echo "SMART exporter:   http://localhost:9633/metrics"
-    if systemctl is-active --quiet esp-hdd-bridge.service; then
-        echo "HDD bridge:       running"
-    else
-        echo "WARNING: HDD bridge is not running. Configure it using linux/README.md." >&2
+    if [[ "$VM_QUERY_BIND_ADDRESS" == "127.0.0.1" ]]; then
+        echo "WARNING: VM query is only on localhost; use --vm-bind HOST_LAN_IP for ESP." >&2
     fi
+    echo "Selected disks: configure HDD_DEVICES in stack/.env (see linux/README.md)."
 else
     echo "Linux HDD monitoring: see linux/README.md to configure and start the SMART services."
 fi

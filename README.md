@@ -2,14 +2,14 @@
 
 Учебный проект для сбора температуры и влажности с ESP8266. ESP8266 публикует метрики в формате Prometheus, Grafana Alloy забирает их и отправляет в VictoriaMetrics, а Grafana отображает графики.
 
-На Linux проект также поддерживает чтение температуры выбранных HDD через SMART и адаптивное управление 4-pin PWM-вентилятором по температуре HDD и окружающего воздуха. Подключение, настройка прав, предупреждения и проверка описаны в [инструкции Linux](linux/README.md).
+На Linux проект также поддерживает чтение температуры выбранных HDD/SSD через SMART и адаптивное управление 4-pin PWM-вентилятором. ESP запрашивает температуру диска из VictoriaMetrics. Подключение, настройка прав и проверка описаны в [инструкции Linux](linux/README.md).
 
 ## Состав проекта
 
 - `esp8266_exporter/` — скетч ESP8266 и пример конфигурации Wi-Fi и DHT.
 - `stack/` — Docker Compose, Alloy, VictoriaMetrics и Grafana.
 - `scripts/` — автоматический запуск стека для Windows и Linux.
-- `linux/` — сервис передачи температур HDD и подробная инструкция подключения вентилятора.
+- `linux/` — контрольный SMART exporter и подробная инструкция подключения вентилятора.
 
 Перед запуском ESP8266 должен быть прошит и доступен в той же локальной сети, что и компьютер. По умолчанию используется IP `10.175.10.230`.
 
@@ -58,10 +58,10 @@ chmod +x scripts/start-monitoring.sh
 ./scripts/start-monitoring.sh --esp-ip 10.175.10.230 --open-browser
 ```
 
-Для SMART на реальном Linux-хосте сначала настройте bridge по [инструкции](linux/README.md), затем добавьте `--with-hdd`:
+Для SMART на реальном Linux-хосте сначала настройте выбранные диски и адрес VictoriaMetrics по [инструкции](linux/README.md). Подставьте адрес ESP и LAN-адрес Linux-компьютера:
 
 ```bash
-./scripts/start-monitoring.sh --esp-ip 10.175.10.230 --with-hdd --open-browser
+./scripts/start-monitoring.sh --esp-ip 10.175.10.230 --vm-bind 192.168.1.50 --with-hdd --open-browser
 ```
 
 При IP по умолчанию параметр можно не указывать:

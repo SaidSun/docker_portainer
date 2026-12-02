@@ -1,155 +1,139 @@
-# Мониторинг HDD и управление вентилятором на Linux
+# Мониторинг дисков через VictoriaMetrics на Linux
 
-Ниже — инструкция для Ubuntu/Debian. Этот режим работает на **реальном Linux-хосте с доступом к дискам**, а не внутри Linux VM Docker Desktop. SMART через USB-переходник или RAID-контроллер может не поддерживаться или потребовать дополнительных параметров `smartctl`.
+ESP8266 получает температуру **из VictoriaMetrics**, без отправки с `esp-hdd-bridge`:
 
-## Быстрая проверка графиков без вентилятора
+```text
+выбранные диски → smartctl → disk-control-exporter → Alloy → VictoriaMetrics
+                                                                  ↓
+                                                            ESP8266 → PWM
+```
 
-Для первого просмотра температуры воздуха и HDD достаточно работающей ESP8266 с прежней прошивкой, подключённым DHT и доступным `/metrics`. Новую прошивку и bridge из разделов 2–3 пока устанавливать не обязательно: они потребуются для управления вентилятором и передачи выбранной температуры HDD на ESP.
+Обычный `smartctl-exporter` остаётся для графиков отдельных дисков. Отдельный `disk-control-exporter` выполняет новое чтение `smartctl -A -j` при каждом опросе и публикует максимум, только если все выбранные диски доступны. Это необходимо: обычный smartctl-exporter может повторно отдавать закэшированную температуру при ошибке чтения. При ошибке диск-контроль публикует `disk_control_read_success 0`, а температура управления отсутствует.
 
-1. Убедитесь, что Docker Engine и Docker Compose запущены, а компьютер и ESP доступны друг другу по сети.
-2. Из корня репозитория запустите стек, заменив адрес на IP из Serial Monitor ESP:
+## Переход с предыдущей версии
 
-   ```bash
-   ./scripts/start-monitoring.sh --esp-ip 192.168.1.123 --with-hdd --open-browser
-   ```
+Обновите репозиторий. Прежняя прошивка ожидает данные от bridge; новая использует VictoriaMetrics, поэтому нужны **настройка Docker и перепрошивка ESP**. Не удаляйте существующие `config.h`, `stack/.env` и `/etc/esp-hdd-bridge.env`.
 
-3. Проверьте оба источника метрик:
+После прошивки новой версии остановите старую службу:
 
-   ```bash
-   curl -fsS http://192.168.1.123/metrics | grep -E 'esp8266_(temperature|humidity)'
-   curl -fsS http://localhost:9633/metrics | grep smartctl_device_temperature
-   ```
+```bash
+sudo systemctl disable --now esp-hdd-bridge.service
+```
 
-4. Откройте `http://localhost:3000` → **Dashboards → Docker lab → ESP8266 · охлаждение HDD**. Подождите около минуты, пока появятся точки графиков.
+Она больше не используется; старые файлы оставлены для прежней прошивки. Пока данные не поступают из VictoriaMetrics, ESP запрашивает 100% PWM.
 
-Без новой прошивки и bridge панели управляющей температуры HDD и вентилятора показывают «Нет данных». Если новая прошивка уже установлена, отсутствие вентилятора и импульсов тахометра вызовет ожидаемый аварийный статус; это не мешает графикам температуры воздуха и HDD.
+## 1. Выбор дисков
 
-Для проверки SMART непосредственно на хосте и диагностики отсутствующих HDD-метрик выполните раздел 1 ниже. Контейнер SMART exporter работает от root с широким доступом к устройствам хоста, как описано в разделе 4.
-
-## 1. Проверка HDD
+Нужен реальный Linux-хост с доступом к дискам, Docker Engine с Compose и `smartmontools`:
 
 ```bash
 sudo apt update
-sudo apt install smartmontools python3 curl
-smartctl --version
-lsblk -d -o NAME,MODEL,SERIAL,SIZE,TRAN
+sudo apt install smartmontools curl python3
 sudo smartctl --scan-open
+lsblk -d -o NAME,MODEL,SERIAL,SIZE,TRAN
 ls -l /dev/disk/by-id/
 ```
 
-Найдите нужные **физические диски**, не разделы (`-part1` и т. п.). Путь `/dev/sda` ниже — только пример: обязательно подставьте свой диск.
+Выберите от одного до пяти физических дисков по стабильным путям, **не разделы** `-part1` и т. п. Пример пути ниже нужно заменить:
 
 ```bash
-sudo smartctl -a /dev/sda
-sudo smartctl -A -j /dev/sda
+sudo smartctl -A -j /dev/disk/by-id/ВАШ_ДИСК
 ```
 
-Для управления в JSON должна быть интерпретированная температура `temperature.current` в °C. Bridge использует `smartctl -A -j` для чтения SMART-атрибутов без дополнительных журналов самотестирования: некоторые NVMe возвращают температуру, но сообщают об ошибке при запросе полного набора данных через `-a`. Ошибки самого чтения и отсутствие температуры по-прежнему приводят к защитному режиму. Сервис не пытается угадывать температуру из произвольного сырого SMART-атрибута. SMART-команды обычно требуют root; при отсутствии температуры или ошибке чтения контроллер переходит на 100% PWM.
+В JSON должна существовать `temperature.current` в °C. При ошибке хотя бы одного выбранного диска контроль становится недействительным. Периодическое чтение SMART может разбудить спящий диск.
 
-Внимание: регулярное чтение SMART в текущей настройке может разбудить спящий диск и препятствовать переходу в standby. Не используйте этот режим, если сохранение сна дисков важнее непрерывного контроля температуры.
-
-## 2. Подключение и прошивка ESP8266
-
-Подробная схема, выбор режима PWM и список деталей: [инструкция ESP8266](../esp8266_exporter/README.md). Вентилятор питается отдельно от 12 В, не от ESP. По умолчанию DHT использует D2/GPIO4, управление транзистором — D5/GPIO14, тахометр — D6/GPIO12. Режим `FAN_PWM_DIRECT 1` включает прямое управление открытым стоком и допустим только после проверки напряжений на реальном вентиляторе; для КТ3102Е используйте `0`.
-
-Создайте локальный `esp8266_exporter/config.h` из `config.example.h`. Укажите Wi-Fi, правильный тип DHT и новый уникальный токен из ASCII-символов без пробелов, длиной не менее 16 символов. Его можно сгенерировать:
+Создайте `stack/.env`, если его ещё нет; существующий файл не перезаписывайте:
 
 ```bash
-openssl rand -hex 24
+cp -n stack/.env.example stack/.env
+nano stack/.env
 ```
 
-Одинаковый токен задаётся в `HDD_CONTROL_TOKEN` прошивки и в Linux-конфигурации ниже. Не публикуйте `config.h`, токен или `/etc/esp-hdd-bridge.env`. Прошейте NodeMCU и посмотрите IP ESP в Serial Monitor на скорости 115200. Пример дальнейших команд использует `192.168.1.123`; замените его фактическим адресом.
-
-ESP начинает с 100% PWM и остаётся в защитном режиме до получения свежей температуры всех выбранных HDD, рабочего DHT и импульсов тахометра. До подключения вентилятора тахометр покажет ошибку — это ожидаемо.
-
-После выхода из защиты скорость снижается постепенно: максимум на 5 процентных пунктов за 30 секунд. Поэтому переход от 100% к 40% занимает около шести минут; это предусмотрено алгоритмом.
-
-## 3. Настройка передачи температур
-
-Скопируйте пример конфигурации и откройте его редактором:
-
-```bash
-sudo install -m 600 linux/hdd-bridge.env.example /etc/esp-hdd-bridge.env
-sudo nano /etc/esp-hdd-bridge.env
-```
-
-Укажите `ESP8266_IP`, токен и от одного до пяти стабильных путей к **выбранным** дискам через пробел:
+Задайте в нём реальные стабильные пути через пробел:
 
 ```text
-ESP8266_IP=192.168.1.123
-HDD_CONTROL_TOKEN=ВАШ_ТОКЕН_ИЗ_CONFIG_H
-HDD_DEVICES="/dev/disk/by-id/ata-ДИСК_1 /dev/disk/by-id/ata-ДИСК_2"
+HDD_DEVICES="/dev/disk/by-id/ВАШ_ДИСК"
 ```
 
-Здесь имена и токен — примеры, их нужно заменить. Реальный токен должен быть ASCII, без пробелов. Выберите только те HDD, которые должен защищать данный вентилятор. Все они обязательны: если хотя бы один отсутствует или не отдаёт температуру, ESP получает сигнал ошибки.
+Например, для двух дисков: `HDD_DEVICES="/dev/disk/by-id/ДИСК_1 /dev/disk/by-id/ДИСК_2"`. Строки с настройками Grafana в существующем файле сохраните. Для сборки нового экспортера при первом запуске нужен интернет; контейнер работает от root с `privileged: true` и доступом к устройствам хоста.
 
-Сначала проверьте bridge вручную с этими переменными в отдельном терминале:
+## 2. Настройка ESP8266
+
+В Arduino IDE установите ESP8266 Core, DHT sensor library, Adafruit Unified Sensor и **ArduinoJson версии 6.21.5**. Подключение и выбор режима PWM описаны в [инструкции ESP](../esp8266_exporter/README.md).
+
+Добавьте в локальный `esp8266_exporter/config.h` IP компьютера с VictoriaMetrics **в той сети, где доступна ESP**, а не IP самой ESP и не `localhost`:
+
+```cpp
+#define VM_QUERY_HOST "192.168.1.50"  // заменить на IP Linux-компьютера
+#define VM_QUERY_PORT 8429
+```
+
+Сохраните существующие настройки Wi-Fi, DHT и PWM. Старый `HDD_CONTROL_TOKEN` можно оставить в файле: новая прошивка его не использует. Загрузите `esp8266_exporter.ino` на плату и откройте Serial Monitor на 115200 baud. Адрес ESP понадобится для запуска Docker.
+
+## 3. Запуск
+
+На Linux узнайте адрес интерфейса для связи с ESP, подставив её IP из Serial Monitor:
 
 ```bash
-sudo systemd-run --wait --pipe --property=EnvironmentFile=/etc/esp-hdd-bridge.env \
-  /usr/bin/python3 "$PWD/linux/hdd_bridge.py"
+ip -4 route get 192.168.1.123
 ```
 
-Остановите ручную проверку через Ctrl+C. В журнале должны появляться значения `Hottest selected HDD`. Не запускайте одновременно два экземпляра bridge: они будут отправлять конкурирующие данные.
-
-Для постоянного запуска скопируйте unit и укажите **полный путь** к скрипту:
+Адрес после `src` — IP Linux; он должен совпадать с `VM_QUERY_HOST` в прошивке. Затем запустите стек из корня проекта, подставив **оба реальных адреса**:
 
 ```bash
-pwd
-sudo cp linux/esp-hdd-bridge.service.example /etc/systemd/system/esp-hdd-bridge.service
-sudo nano /etc/systemd/system/esp-hdd-bridge.service
+sudo systemctl start docker
+./scripts/start-monitoring.sh --esp-ip 192.168.1.123 --vm-bind 192.168.1.50 --with-hdd --open-browser
 ```
 
-Замените строку `ExecStart` на путь из `pwd`, например:
+`--esp-ip` — адрес ESP для Alloy, `--vm-bind` — адрес сетевого интерфейса Linux для запросов ESP. При изменении любого адреса обновите соответствующие настройки; при изменении `VM_QUERY_HOST` нужна перепрошивка. Без `--vm-bind` порт запроса доступен только на localhost, поэтому ESP не подключится.
 
-```ini
-ExecStart=/usr/bin/python3 /home/user/docker_portainer/linux/hdd_bridge.py
-```
+Порт 8429 обслуживается ограниченным HTTP-прокси: разрешён только чтение `/api/v1/query`. Он не использует аутентификацию и TLS; открывайте его только на доверенном LAN-интерфейсе и при необходимости ограничьте доступ firewall. Основной API VictoriaMetrics на 8428 остаётся на localhost. Не публикуйте порты в интернет.
 
-Если путь содержит пробелы, заключите путь к скрипту в двойные кавычки. Сохраните файл, затем включите сервис:
+## 4. Проверка
+
+Замените адреса на свои. Сначала проверьте свежий результат чтения диска в VictoriaMetrics:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now esp-hdd-bridge.service
-systemctl status esp-hdd-bridge.service
-sudo journalctl -u esp-hdd-bridge.service -f
+curl -fsSG http://127.0.0.1:8428/api/v1/query --data-urlencode 'query=disk_control_read_success'
+curl -fsSG http://127.0.0.1:8428/api/v1/query --data-urlencode 'query=disk_control_max_temperature_celsius'
 ```
 
-HTTP endpoint управления использует токен, но **не шифрует** его. Используйте только доверенную локальную сеть; не публикуйте порт ESP в интернет.
-
-## 4. Запуск мониторинга
-
-Запустите Docker Engine, затем из корня проекта:
+После старта дождитесь опроса Alloy (20 секунд). `disk_control_read_success` должен равняться `1`. Проверьте доступ к прокси с компьютера и, по возможности, с другого устройства в сети ESP:
 
 ```bash
-chmod +x scripts/start-monitoring.sh
-./scripts/start-monitoring.sh --esp-ip 192.168.1.123 --with-hdd --open-browser
+curl -fsSG http://192.168.1.50:8429/api/v1/query --data-urlencode 'query=disk_control_max_temperature_celsius'
 ```
 
-Параметр `--with-hdd` добавляет Linux SMART exporter к обычному стеку. Он использует `privileged: true` и root для доступа к устройствам хоста; запускайте его только на доверенном хосте. Это предоставит контейнеру широкий доступ к устройствам. Bridge — отдельный systemd-сервис из предыдущего шага; скрипт проверяет его состояние, но не устанавливает его автоматически.
-
-Exporter обнаруживает доступные диски автоматически; в Grafana могут появиться и диски, не выбранные для управления. Список управляющих дисков задаётся только в `HDD_DEVICES`.
+Затем проверьте ESP:
 
 ```bash
-curl -fsS http://localhost:9633/metrics | grep smartctl_device_temperature
-curl -fsS http://192.168.1.123/metrics | grep -E 'esp8266_(hdd|fan|sensor)'
+curl -fsS http://192.168.1.123/metrics | grep -E '^esp8266_(hdd|fan|sensor)'
 ```
 
-В VictoriaMetrics (`http://localhost:8428/vmui`) проверьте:
+Ожидаются `esp8266_hdd_temperature_data_valid 1`, значение `esp8266_hdd_control_temperature_celsius` и строка `VictoriaMetrics hottest disk` в Serial Monitor. Если также работают DHT, Wi-Fi и TACH и нет перегрева, `esp8266_fan_failsafe_active` станет `0`. После восстановления PWM снижается не быстрее чем на 5 процентных пунктов за 30 секунд.
 
-```promql
-smartctl_device_temperature{job="smartctl-exporter",temperature_type="current"}
+Grafana: `http://localhost:3000` → **Docker lab → ESP8266 · охлаждение HDD**. VictoriaMetrics: `http://localhost:8428/vmui`. Выберите относительный интервал `Last 5 minutes`.
+
+## 5. Проверка отказа и диагностика
+
+Для демонстрации безопаснее остановить контрольный экспортер, а не физически отключать диск:
+
+```bash
+docker compose -f stack/docker-compose.yml -f stack/docker-compose.linux.yml stop disk-control-exporter
 ```
 
-```promql
-esp8266_hdd_control_temperature_celsius
+Не позднее 90 секунд данные должны стать недействительными, а ESP запросить 100% PWM. Это команда и не гарантирует вращение физически. Для восстановления снова запустите **тот же скрипт**, указав ваши IP, и дождитесь появления данных. Не используйте контроллер как единственное средство защиты оборудования до испытаний на вашем стенде.
+
+Если данных нет:
+
+```bash
+docker compose -f stack/docker-compose.yml -f stack/docker-compose.linux.yml ps
+docker compose -f stack/docker-compose.yml -f stack/docker-compose.linux.yml logs --tail=80 disk-control-exporter alloy victoria-query
 ```
 
-Откройте Grafana `http://localhost:3000` → **Docker lab → ESP8266 · охлаждение HDD**. Если SMART-метрик нет, сравните `sudo smartctl -a -j /dev/sda` и журналы `docker compose -f stack/docker-compose.yml -f stack/docker-compose.linux.yml logs smartctl-exporter`; не подменяйте отсутствующую температуру сырым атрибутом.
+Проверьте `HDD_DEVICES`, права и `smartctl -A -j`, доступность LAN-порта 8429, IP в ESP и настройки сети. Экспортер читает весь выбранный набор заново; при ошибке одного диска значение максимума не публикуется. При запуске без вентилятора отсутствие TACH ожидаемо вызывает защиту.
 
-## 5. Проверка до покупки вентилятора
-
-Алгоритм проверяется на искусственных данных без изменения реальных температур и без записи в ESP:
+Программные тесты:
 
 ```bash
 sudo apt install g++
@@ -157,16 +141,3 @@ g++ -std=c++17 -Wall -Wextra -pedantic tests/cooling_controller_test.cpp -o /tmp
 /tmp/esp-cooling-test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
-
-Тесты проверяют кривые, гистерезис, ограничение снижения PWM, быстрый нагрев и защитные сценарии. До подключения реального тахометра ESP будет показывать ошибку вентилятора и командовать 100% — это нормальная защитная реакция.
-
-## 6. Проверка оборудования
-
-1. При выключенном питании соберите схему из инструкции ESP, проверьте мультиметром полярность, 12 В и общую землю. Убедитесь, что 12 В не попадают на ESP.
-2. Подайте питание отдельно на вентилятор и ESP. Проверьте запуск и импульсы тахометра: `esp8266_fan_tach_available 1`, положительное `esp8266_fan_speed_rpm`.
-3. Убедитесь, что `esp8266_hdd_temperature_data_valid 1` и `esp8266_sensor_read_success 1`. Сверьте максимальную температуру с выбранными HDD.
-4. Остановите bridge командой `sudo systemctl stop esp-hdd-bridge.service`: не позднее 90 секунд после последнего успешного обновления должны появиться `esp8266_fan_failsafe_active 1` и PWM 100%. Верните его: `sudo systemctl start esp-hdd-bridge.service`.
-5. Поочерёдно отключите DATA DHT и тахометр при безопасном отключённом питании; после включения проверьте аварийный режим и понятную индикацию. Восстановите соединения.
-6. Измерьте реальные RPM на подходящих режимах и проверьте стабильность PWM около 25 кГц осциллографом при работающих Wi-Fi и DHT. Плавность и устойчивый минимум зависят от вентилятора и корпуса.
-
-Кривые в `esp8266_exporter/cooling_controller.h` — экспериментальные начальные значения. Сверьте температурные пределы с документацией ваших дисков и проверьте охлаждение в собранном корпусе под обычной нагрузкой. Не нагревайте HDD специально для тестирования.

@@ -21,7 +21,7 @@ class BridgeTests(unittest.TestCase):
     def test_interpreted_temperature_and_smart_warning(self, run):
         run.return_value = Result(42, 8)  # health warning, not a read failure
         self.assertEqual(bridge.read_temperature("/dev/disk/by-id/disk"), 42)
-        self.assertEqual(run.call_args.args[0], ["/usr/sbin/smartctl", "-A", "-j", "/dev/disk/by-id/disk"])
+        self.assertEqual(run.call_args[0][0], ["/usr/sbin/smartctl", "-A", "-j", "/dev/disk/by-id/disk"])
 
     @patch.object(bridge.subprocess, "run")
     def test_rejects_failed_or_invalid_read(self, run):
@@ -50,11 +50,11 @@ class BridgeTests(unittest.TestCase):
         response = build_opener.return_value.open.return_value.__enter__.return_value
         response.status = 200
         bridge.send_update("192.168.1.3", "test-token-123456", 42.5)
-        request = build_opener.return_value.open.call_args.args[0]
+        request = build_opener.return_value.open.call_args[0][0]
         self.assertEqual(request.get_header("X-control-token"), "test-token-123456")
         self.assertEqual(request.data, b"valid=1&temperature_celsius=42.50")
         bridge.send_update("192.168.1.3", "test-token-123456")
-        request = build_opener.return_value.open.call_args.args[0]
+        request = build_opener.return_value.open.call_args[0][0]
         self.assertEqual(request.data, b"valid=0")
 
 

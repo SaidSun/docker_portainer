@@ -11,8 +11,9 @@
 // #define DHT_SENSOR_TYPE DHT11
 #define DHT_SENSOR_TYPE DHT22
 
-// Generate a long random token and use the same value in linux/hdd-bridge.env.
-#define HDD_CONTROL_TOKEN "CHANGE_ME_TO_A_RANDOM_SECRET"
+// LAN address of the Linux host running VictoriaMetrics; never 127.0.0.1 here.
+#define VM_QUERY_HOST "192.168.1.123"
+#define VM_QUERY_PORT 8429
 
 // 0 = external NPN/N-MOSFET interface (default); 1 = direct open-drain GPIO.
 // Direct connection is only safe after checking the fan PWM voltage and power states.

@@ -3,6 +3,13 @@ logging {
   format = "logfmt"
 }
 
+prometheus.scrape "disk_control" {
+  targets = [{ "__address__" = "disk-control-exporter:9634", "job" = "disk-control" }]
+  scrape_interval = "20s"
+  scrape_timeout = "10s"
+  forward_to = [prometheus.remote_write.victoria.receiver]
+}
+
 prometheus.scrape "smartctl" {
   targets = [
     {

@@ -1,5 +1,20 @@
 # Linux only: SMART requires direct access to real host disks.
 services:
+  disk-control-exporter:
+    build:
+      context: ..
+      dockerfile: linux/Dockerfile.disk-exporter
+    restart: unless-stopped
+    privileged: true
+    user: root
+    environment:
+      HDD_DEVICES: ${HDD_DEVICES:-}
+    volumes:
+      - /dev:/dev:ro
+      - /run/udev:/run/udev:ro
+    networks:
+      - observability
+
   smartctl-exporter:
     image: prometheuscommunity/smartctl-exporter:v0.14.0
     restart: unless-stopped

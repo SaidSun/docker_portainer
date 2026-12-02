@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <ESP8266HTTPClient.h>
+#include <ArduinoJson.h>
 #include <DHT.h>
 #include <math.h>
 #include <stdlib.h>
@@ -10,10 +12,12 @@
 #if !defined(WIFI_SSID) || !defined(WIFI_PASSWORD) || !defined(DHT_PIN) || !defined(DHT_SENSOR_TYPE)
 #error "Configure Wi-Fi and DHT in config.h; see config.example.h"
 #endif
-#ifndef HDD_CONTROL_TOKEN
-#error "Set a unique HDD_CONTROL_TOKEN in config.h and linux/hdd-bridge.env"
+#ifndef VM_QUERY_HOST
+#define VM_QUERY_HOST ""
 #endif
-static_assert(sizeof(HDD_CONTROL_TOKEN) >= 17, "HDD_CONTROL_TOKEN must contain at least 16 characters");
+#ifndef VM_QUERY_PORT
+#define VM_QUERY_PORT 8429
+#endif
 #ifndef FAN_PWM_PIN
 #define FAN_PWM_PIN D5
 #endif
@@ -35,15 +39,26 @@ namespace {
 constexpr uint32_t SENSOR_INTERVAL_MS = 2500;
 constexpr uint32_t WIFI_RETRY_MS = 30000;
 constexpr uint32_t TACH_SAMPLE_MS = 5000;
+constexpr uint32_t VM_POLL_MS = 20000;
 constexpr char CONTENT_TYPE[] = "text/plain; version=0.0.4";
+// Both the exporter result and the scrape must be recent and successful.
+constexpr char DISK_QUERY[] =
+  "disk_control_max_temperature_celsius{job=\"disk-control\"} "
+  "and on(job,instance) (disk_control_read_success{job=\"disk-control\"} == 1) "
+  "and on(job,instance) (up{job=\"disk-control\"} == 1) "
+  "and on(job,instance) (lag(disk_control_max_temperature_celsius{job=\"disk-control\"}[60s]) <= 45) "
+  "and on(job,instance) (lag(disk_control_read_success{job=\"disk-control\"}[60s]) <= 45) "
+  "and on(job,instance) (lag(up{job=\"disk-control\"}[60s]) <= 45)";
 ESP8266WebServer server(80);
 DHT dht(DHT_PIN, DHT_SENSOR_TYPE);
 cooling::Controller controller;
 volatile uint32_t tachPulses = 0;
 uint32_t lastSensorAt = 0, lastWifiRetryAt = 0, lastHddAt = 0;
 uint32_t lastTachSampleAt = 0, lastTachPulseAt = 0;
+uint32_t lastVmPollAt = 0;
 bool sensorValid = false, hddReceived = false, tachAvailable = false;
 bool tachFault = false, announcedWifi = false;
+bool vmPolled = false;
 float airCelsius = NAN, humidityRatio = NAN, hddCelsius = NAN, rpm = NAN;
 int appliedDuty = -1;
 
@@ -156,35 +171,77 @@ void metrics() {
   server.send(200, CONTENT_TYPE, out);
 }
 
-void hddUpdate() {
-  if (String(HDD_CONTROL_TOKEN) == "CHANGE_ME_TO_A_RANDOM_SECRET" ||
-      !server.hasHeader("X-Control-Token") || server.header("X-Control-Token") != HDD_CONTROL_TOKEN) {
-    server.send(403, "text/plain", "Forbidden\n"); return;
+String urlEncode(const char* input) {
+  static const char hex[] = "0123456789ABCDEF";
+  String result;
+  result.reserve(strlen(input) * 2);
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(input); *p; ++p) {
+    const unsigned char c = *p;
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+      result += static_cast<char>(c);
+    } else {
+      result += '%'; result += hex[c >> 4]; result += hex[c & 15];
+    }
   }
-  if (!server.hasArg("valid")) { server.send(400, "text/plain", "Missing valid\n"); return; }
-  if (server.arg("valid") == "0") {
+  return result;
+}
+
+bool fetchVictoriaTemperature(float& temperature) {
+  if (!strlen(VM_QUERY_HOST) || !strcmp(VM_QUERY_HOST, "127.0.0.1") || !strcmp(VM_QUERY_HOST, "0.0.0.0")) {
+    Serial.println(F("Set VM_QUERY_HOST to the Linux host LAN address"));
+    return false;
+  }
+  WiFiClient client;
+  client.setTimeout(2000);
+  HTTPClient http;
+  http.setTimeout(2000);
+  const String path = String(F("/api/v1/query?query=")) + urlEncode(DISK_QUERY);
+  if (!http.begin(client, VM_QUERY_HOST, VM_QUERY_PORT, path)) return false;
+  const int status = http.GET();
+  if (status != HTTP_CODE_OK || http.getSize() > 4096) {
+    Serial.printf("VictoriaMetrics query failed: HTTP %d\n", status);
+    http.end();
+    return false;
+  }
+  const String body = http.getString();
+  http.end();
+  if (body.length() > 4096) return false;
+  DynamicJsonDocument doc(3072);
+  if (deserializeJson(doc, body) || doc["status"] != "success" || doc["data"]["resultType"] != "vector") return false;
+  JsonArray results = doc["data"]["result"].as<JsonArray>();
+  if (results.isNull() || results.size() != 1) return false;
+  const char* text = results[0]["value"][1];
+  if (!text) return false;
+  char* end = nullptr;
+  const float value = strtof(text, &end);
+  if (end == text || *end != '\0' || !isfinite(value) || value < 0 || value > 85) return false;
+  temperature = value;
+  return true;
+}
+
+void updateVictoria(uint32_t now) {
+  if (WiFi.status() != WL_CONNECTED) {
+    if (hddReceived) controller.invalidateHdd();
+    hddReceived = false;
+    vmPolled = false;
+    return;
+  }
+  if (vmPolled && now - lastVmPollAt < VM_POLL_MS) return;
+  vmPolled = true;
+  lastVmPollAt = now;
+  float value;
+  if (!fetchVictoriaTemperature(value)) {
     hddReceived = false;
     controller.invalidateHdd();
-    controller.update(millis(), hddCelsius, airCelsius, false, sensorValid, WiFi.status() == WL_CONNECTED, tachFault);
-    applyFan();
-    server.send(200, "text/plain", "HDD data invalidated\n"); return;
-  }
-  if (server.arg("valid") != "1" || !server.hasArg("temperature_celsius")) {
-    server.send(400, "text/plain", "Invalid payload\n"); return;
-  }
-  const String input = server.arg("temperature_celsius");
-  char* end = nullptr;
-  const float value = strtof(input.c_str(), &end);
-  if (end == input.c_str() || *end != '\0' || !isfinite(value) || value < 0 || value > 85) {
-    server.send(400, "text/plain", "Invalid temperature\n"); return;
+    Serial.println(F("VictoriaMetrics disk data unavailable; fan failsafe active"));
+    return;
   }
   hddCelsius = value;
   lastHddAt = millis();
   hddReceived = true;
   controller.recordHdd(value, lastHddAt);
-  controller.update(lastHddAt, hddCelsius, airCelsius, true, sensorValid, WiFi.status() == WL_CONNECTED, tachFault);
-  applyFan();
-  server.send(200, "text/plain", "OK\n");
+  Serial.printf("VictoriaMetrics hottest disk: %.2f C\n", value);
 }
 }  // namespace
 
@@ -210,15 +267,10 @@ void setup() {
 #else
   Serial.println(F("Fan PWM mode: external transistor"));
 #endif
-  if (String(HDD_CONTROL_TOKEN) == "CHANGE_ME_TO_A_RANDOM_SECRET") {
-    Serial.println(F("ERROR: replace placeholder HDD_CONTROL_TOKEN; fan will remain in failsafe"));
-  }
   dht.begin();
   startWifi();
-  server.collectHeaders("X-Control-Token");
   server.on("/", HTTP_GET, metrics);
   server.on("/metrics", HTTP_GET, metrics);
-  server.on("/control/hdd", HTTP_POST, hddUpdate);
   server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
   server.begin();
   Serial.println(F("HTTP server started"));
@@ -233,5 +285,9 @@ void loop() {
                     WiFi.status() == WL_CONNECTED, tachFault);
   applyFan();
   server.handleClient();
+  updateVictoria(now);
+  controller.update(millis(), hddCelsius, airCelsius, validHdd(), sensorValid,
+                    WiFi.status() == WL_CONNECTED, tachFault);
+  applyFan();
   yield();
 }

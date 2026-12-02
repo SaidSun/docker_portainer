@@ -3,6 +3,8 @@ param(
     [Parameter(Position = 0)]
     [string]$EspIp = "10.175.10.230",
 
+    [string]$VmBind = "127.0.0.1",
+
     [switch]$SkipEspCheck,
 
     [switch]$OpenBrowser
@@ -12,6 +14,9 @@ $ErrorActionPreference = "Stop"
 
 if ($EspIp -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
     throw "EspIp must be an IPv4 address, for example 10.175.10.230"
+}
+if ($VmBind -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
+    throw "VmBind must be an IPv4 address"
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -42,6 +47,7 @@ if (-not $SkipEspCheck) {
 }
 
 $env:ESP8266_IP = $EspIp
+$env:VM_QUERY_BIND_ADDRESS = $VmBind
 
 Write-Host "Checking Docker network observability_net..." -ForegroundColor Cyan
 docker network inspect observability_net *> $null
@@ -77,6 +83,7 @@ try {
     Write-Host "Grafana:          http://localhost:3000"
     Write-Host "VictoriaMetrics:  http://localhost:8428/vmui"
     Write-Host "Alloy:            http://localhost:12345"
+    Write-Host "ESP VM query:     http://${VmBind}:8429/api/v1/query"
     Write-Host ""
 
     if ($OpenBrowser) {
