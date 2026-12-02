@@ -81,6 +81,7 @@ try {
     Write-Host ""
     Write-Host "Stack is ready." -ForegroundColor Green
     Write-Host "Grafana:          http://localhost:3000"
+    Write-Host "Portainer:        https://localhost:9443"
     Write-Host "VictoriaMetrics:  http://localhost:8428/vmui"
     Write-Host "Alloy:            http://localhost:12345"
     Write-Host "ESP VM query:     http://${VmBind}:8429/api/v1/query"

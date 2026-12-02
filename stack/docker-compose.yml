@@ -1,6 +1,17 @@
 name: observability
 
 services:
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9443:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks:
+      - observability
+
   victoria-metrics:
     image: victoriametrics/victoria-metrics:v1.153.0@sha256:5eff7af5341e401471002f58d106d399e614a62f3d240f2dbc21901e49eed5dd
     container_name: victoria-metrics
@@ -77,6 +88,8 @@ services:
         condition: service_healthy
 
 volumes:
+  portainer_data:
+    name: observability_portainer_data
   victoria_data:
     name: observability_victoria_data
   alloy_data:

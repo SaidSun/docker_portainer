@@ -132,6 +132,7 @@ fi
 echo
 echo "Stack is ready."
 echo "Grafana:          http://localhost:3000"
+echo "Portainer:        https://localhost:9443"
 echo "VictoriaMetrics:  http://localhost:8428/vmui"
 echo "Alloy:            http://localhost:12345"
 echo "ESP VM query:     http://$VM_QUERY_BIND_ADDRESS:8429/api/v1/query"
